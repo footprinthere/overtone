@@ -35,6 +35,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 import kotlin.math.abs
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
 
 /** 다른 앱 위에 떠 있는 가사 창. 여러 줄 모드와 얇은 띠 모드를 오가고, 화면 가장자리의 아이콘으로 접을 수 있다. */
@@ -129,6 +130,7 @@ class LyricsOverlay(
     private var minimized = false
     private var restoreHeight = 0
     private var anim: ValueAnimator? = null
+    private var landscape = isLandscape()
 
     init {
         root.background = background
@@ -232,6 +234,12 @@ class LyricsOverlay(
     }
 
     fun onConfigurationChanged() {
+        val rotated = landscape != isLandscape()
+        landscape = isLandscape()
+        if (rotated && !minimized && anim == null) {
+            applyMode()
+            return
+        }
         if (minimized && anim == null) {
             val (sw, _) = screenSize()
             params.x = if (params.x > 0) sw - params.width else 0
@@ -458,11 +466,12 @@ class LyricsOverlay(
     /** 저장된 위치·크기. 저장된 적 없으면 기본값. 얇은 모드의 높이는 내용에 맞춘다(WRAP). */
     private fun targetBounds(asCompact: Boolean): IntArray {
         val (sw, _) = screenSize()
-        val (x, y, w, h) = prefs.bounds(asCompact)
+        val (x, y, w, h) = prefs.bounds(asCompact, landscape)
+        val defaultW = min(sw - dp(32), dp(DEFAULT_MAX_W_DP))
         return intArrayOf(
-            if (x >= 0) x else dp(16),
+            if (x >= 0) x else (sw - (if (w > 0) w else defaultW)) / 2,
             if (y >= 0) y else dp(if (asCompact) 80 else 120),
-            if (w > 0) w else sw - dp(32),
+            if (w > 0) w else defaultW,
             if (asCompact) WRAP else if (h > 0) h else dp(280),
         )
     }
@@ -531,6 +540,11 @@ class LyricsOverlay(
         return m.widthPixels to m.heightPixels
     }
 
+    private fun isLandscape(): Boolean {
+        val (sw, sh) = screenSize()
+        return sw > sh
+    }
+
     private fun clampToScreen() {
         val (sw, sh) = screenSize()
         if (!minimized) {
@@ -548,7 +562,7 @@ class LyricsOverlay(
 
     private fun saveBounds() {
         val asCompact = compact && !picking
-        prefs.saveBounds(asCompact, params.x, params.y, params.width, if (asCompact) -1 else params.height)
+        prefs.saveBounds(asCompact, landscape, params.x, params.y, params.width, if (asCompact) -1 else params.height)
     }
 
     /** 끌면 창을 옮기고, 거의 움직이지 않고 떼면 그 뷰의 클릭으로 처리한다. */
@@ -647,6 +661,7 @@ class LyricsOverlay(
         private const val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT
         private const val MIN_W_DP = 160
         private const val MIN_H_DP = 120
+        private const val DEFAULT_MAX_W_DP = 480
         private const val OFFSET_STEP_MS = 500L
         private const val BUBBLE_DP = 48
         private const val RADIUS_FULL_DP = 18

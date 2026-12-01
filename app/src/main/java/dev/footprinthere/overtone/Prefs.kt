@@ -23,19 +23,23 @@ class Prefs(context: Context) {
         get() = sp.getInt("fontSp", 16)
         set(v) = sp.edit().putInt("fontSp", v).apply()
 
-    fun bounds(compact: Boolean): IntArray {
-        val p = if (compact) "c_" else "f_"
+    /** 세로·가로 화면의 위치·크기를 따로 기억한다. 세로는 예전 키를 그대로 써서 기존 값을 이어받는다. */
+    fun bounds(compact: Boolean, landscape: Boolean): IntArray {
+        val p = boundsPrefix(compact, landscape)
         return intArrayOf(sp.getInt(p + "x", -1), sp.getInt(p + "y", -1), sp.getInt(p + "w", -1), sp.getInt(p + "h", -1))
     }
 
-    fun saveBounds(compact: Boolean, x: Int, y: Int, w: Int, h: Int) {
-        val p = if (compact) "c_" else "f_"
+    fun saveBounds(compact: Boolean, landscape: Boolean, x: Int, y: Int, w: Int, h: Int) {
+        val p = boundsPrefix(compact, landscape)
         sp.edit().putInt(p + "x", x).putInt(p + "y", y).putInt(p + "w", w).putInt(p + "h", h).apply()
     }
 
     fun resetBounds() {
-        sp.edit().apply { listOf("c_", "f_").forEach { p -> "xywh".forEach { remove(p + it) } } }.apply()
+        sp.edit().apply { listOf("c_", "f_", "cl_", "fl_").forEach { p -> "xywh".forEach { remove(p + it) } } }.apply()
     }
+
+    private fun boundsPrefix(compact: Boolean, landscape: Boolean) =
+        (if (compact) "c" else "f") + (if (landscape) "l_" else "_")
 
     fun offsetMs(trackKey: String): Long = sp.getLong("offset:$trackKey", 0L)
 
