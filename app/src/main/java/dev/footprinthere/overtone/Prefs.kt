@@ -35,7 +35,22 @@ class Prefs(context: Context) {
     }
 
     fun resetBounds() {
-        sp.edit().apply { listOf("c_", "f_", "cl_", "fl_").forEach { p -> "xywh".forEach { remove(p + it) } } }.apply()
+        sp.edit().apply {
+            listOf("c_", "f_", "cl_", "fl_").forEach { p -> "xywh".forEach { remove(p + it) } }
+            listOf("b_", "bl_").forEach { p -> remove(p + "right"); remove(p + "y") }
+        }.apply()
+    }
+
+    /** 접힌 아이콘이 붙은 쪽(오른쪽이면 true)과 세로 위치. 저장된 적 없으면 null. */
+    fun bubble(landscape: Boolean): Pair<Boolean, Int>? {
+        val p = if (landscape) "bl_" else "b_"
+        val y = sp.getInt(p + "y", -1)
+        return if (y < 0) null else sp.getBoolean(p + "right", true) to y
+    }
+
+    fun saveBubble(landscape: Boolean, right: Boolean, y: Int) {
+        val p = if (landscape) "bl_" else "b_"
+        sp.edit().putBoolean(p + "right", right).putInt(p + "y", y).apply()
     }
 
     private fun boundsPrefix(compact: Boolean, landscape: Boolean) =

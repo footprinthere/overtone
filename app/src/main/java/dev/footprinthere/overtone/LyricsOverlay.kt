@@ -278,7 +278,9 @@ class LyricsOverlay(
         }
         if (minimized && anim == null) {
             val (sw, _) = screenSize()
-            params.x = if (params.x > 0) sw - params.width else 0
+            val saved = prefs.bubble(landscape)
+            if (saved != null) params.y = saved.second
+            params.x = if (saved?.first ?: (params.x > 0)) sw - params.width else 0
         }
         clampToScreen()
         update()
@@ -297,10 +299,12 @@ class LyricsOverlay(
         val h = if (params.height > 0) params.height else root.height
         restoreHeight = h
         params.height = h
-        val toRight = params.x + params.width / 2 > sw / 2
+        // 아이콘을 옮겨 둔 적이 있으면 그 자리로, 없으면 창에서 가까운 가장자리로 접는다.
+        val saved = prefs.bubble(landscape)
+        val toRight = saved?.first ?: (params.x + params.width / 2 > sw / 2)
         val target = intArrayOf(
             if (toRight) sw - size else 0,
-            (params.y + h / 2 - size / 2).coerceIn(0, max(0, sh - size)),
+            (saved?.second ?: (params.y + h / 2 - size / 2)).coerceIn(0, max(0, sh - size)),
             size, size,
         )
         val content = if (full.visibility == View.VISIBLE) full else compactView
@@ -345,7 +349,9 @@ class LyricsOverlay(
         val (sw, _) = screenSize()
         val size = params.width
         val x = if (params.x + size / 2 > sw / 2) sw - size else 0
-        animateWindow(intArrayOf(x, params.y, size, size), 180, DecelerateInterpolator(), onFrame = {}) {}
+        animateWindow(intArrayOf(x, params.y, size, size), 180, DecelerateInterpolator(), onFrame = {}) {
+            prefs.saveBubble(landscape, x > 0, params.y)
+        }
     }
 
     private fun animateWindow(
