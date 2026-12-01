@@ -227,7 +227,7 @@ class LyricsOverlayService : Service(), LyricsOverlay.Actions {
         lyrics = null
         offsetMs = prefs.offsetMs(t.key)
         if (overlay.isPicking) overlay.closePicker()
-        overlay.setTitle(if (t.artist.isBlank()) t.title else "${t.title} — ${t.artist}")
+        overlay.setTitle(t.title, t.artist)
         overlay.setOffset(offsetMs)
         overlay.showMessage("가사를 찾는 중…")
         // 곡을 빠르게 넘기거나 메타데이터가 나눠서 들어올 때 요청이 몰리지 않도록 잠깐 기다린다.

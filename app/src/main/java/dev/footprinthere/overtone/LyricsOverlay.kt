@@ -10,6 +10,9 @@ import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
+import android.graphics.drawable.ShapeDrawable
+import android.graphics.drawable.shapes.OvalShape
 import android.hardware.input.InputManager
 import android.os.Build
 import android.text.SpannableStringBuilder
@@ -17,7 +20,6 @@ import android.text.Spanned
 import android.text.TextUtils
 import android.text.style.ForegroundColorSpan
 import android.text.style.RelativeSizeSpan
-import android.text.style.StyleSpan
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.MotionEvent
@@ -28,7 +30,6 @@ import android.view.WindowManager
 import android.view.animation.AccelerateInterpolator
 import android.view.animation.DecelerateInterpolator
 import android.widget.FrameLayout
-import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -69,34 +70,62 @@ class LyricsOverlay(
 
     // 여러 줄 모드
     private val full = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
-    private val titleView = text(12f, Palette.GLASS_TITLE).apply {
+    private val titleView = text(14f, Palette.TEXT).apply {
+        typeface = Typeface.DEFAULT_BOLD
         maxLines = 1
         ellipsize = TextUtils.TruncateAt.END
     }
-    private val controls = HorizontalScrollView(ctx).apply {
-        isHorizontalScrollBarEnabled = false
-        isHorizontalFadingEdgeEnabled = true
-        setFadingEdgeLength(dp(32))
-        visibility = View.GONE
+    private val artistView = text(12f, Palette.GLASS_TITLE).apply {
+        maxLines = 1
+        ellipsize = TextUtils.TruncateAt.END
     }
-    private val offsetView = chip("보정 0.0초") { actions.onOffsetReset() }
+    private val moreActive = GradientDrawable().apply {
+        shape = GradientDrawable.OVAL
+        setColor(Color.TRANSPARENT)
+    }
     private val scrollView = ScrollView(ctx).apply {
         isVerticalScrollBarEnabled = false
         isVerticalFadingEdgeEnabled = true
         setFadingEdgeLength(dp(36))
     }
     private val body = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+    /** 메시지와 싱크 없는 가사. */
     private val lyricsView = text(16f, Palette.LYRIC_DIM).apply {
         setLineSpacing(0f, 1.25f)
         setPadding(dp(16), dp(6), dp(16), dp(24))
+    }
+    /** 싱크 가사. 줄마다 따로 된 글상자라서 줄 사이 간격과 줄별 밝기를 따로 줄 수 있다. */
+    private val linesView = LinearLayout(ctx).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(dp(18), dp(8), dp(18), dp(40))
+    }
+    private val lineViews = mutableListOf<TextView>()
+
+    // 더 보기 판
+    private val panelHolder = ScrollView(ctx).apply {
+        isVerticalScrollBarEnabled = false
+        clipToPadding = false
+        setPadding(dp(8), 0, dp(8), dp(12))
+        visibility = View.GONE
+    }
+    private val offsetView = text(15f, Color.WHITE).apply {
+        typeface = Typeface.DEFAULT_BOLD
+        gravity = Gravity.CENTER
+    }
+    private val panelMenu = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+    private val panelConfirm = LinearLayout(ctx).apply {
+        orientation = LinearLayout.VERTICAL
+        visibility = View.GONE
     }
 
     // 얇은 띠 모드
     private val compactView = LinearLayout(ctx).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
-        setPadding(dp(18), dp(10), dp(4), dp(10))
+        setPadding(dp(18), dp(10), dp(6), dp(10))
+        background = RippleDrawable(ColorStateList.valueOf(Palette.RIPPLE), null, rounded(Color.WHITE, RADIUS_COMPACT_DP))
     }
+    private val stripLines = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
     private val currentLine = text(17f, Palette.ACCENT).apply {
         typeface = Typeface.DEFAULT_BOLD
         maxLines = 2
@@ -112,6 +141,7 @@ class LyricsOverlay(
         setImageResource(R.drawable.ic_tile)
         imageTintList = ColorStateList.valueOf(Palette.ACCENT)
         setPadding(dp(12), dp(12), dp(12), dp(12))
+        background = RippleDrawable(ColorStateList.valueOf(Palette.RIPPLE), null, ShapeDrawable(OvalShape()))
         visibility = View.GONE
     }
 
@@ -161,8 +191,10 @@ class LyricsOverlay(
 
     val isShowing: Boolean get() = attached
 
-    fun setTitle(text: String) {
-        titleView.text = text
+    fun setTitle(title: String, artist: String = "") {
+        titleView.text = title
+        artistView.text = artist
+        artistView.visibility = if (artist.isBlank()) View.GONE else View.VISIBLE
     }
 
     fun showMessage(text: String) = setContent(Content.Message(text))
@@ -179,12 +211,13 @@ class LyricsOverlay(
     }
 
     fun setOffset(ms: Long) {
-        offsetView.text = if (ms == 0L) "보정 0.0초" else "보정 %+.1f초".format(ms / 1000.0)
+        offsetView.text = if (ms == 0L) "0.0초" else "%+.1f초".format(ms / 1000.0).replace('-', '−')
     }
 
     /** 후보 목록을 보여준다. null 이면 찾는 중. 고르기 동안은 얇은 모드여도 펼쳐서 보여준다. */
     fun showPicker(cands: List<Candidate>?, durationSec: Int, onPick: (Candidate) -> Unit) {
         picking = true
+        hidePanel(animated = false)
         applyMode()
         body.removeAllViews()
         body.addView(text(13f, Palette.LYRIC_DIM).apply {
@@ -206,9 +239,12 @@ class LyricsOverlay(
 
     /** 설정 화면이나 알림에서 바뀐 값을 다시 읽어 반영한다. */
     fun applySettings() {
-        background.setColor(Color.argb(prefs.opacity * 255 / 100, Palette.GLASS_R, Palette.GLASS_G, Palette.GLASS_B))
+        // 위쪽을 조금 더 비치게 해서 평평한 판보다 유리처럼 보이게 한다. 아래쪽이 설정한 불투명도다.
+        val alpha = prefs.opacity * 255 / 100
+        background.colors = intArrayOf(glass(alpha * 87 / 100), glass(alpha))
         val font = prefs.fontSp.toFloat()
         lyricsView.setTextSize(TypedValue.COMPLEX_UNIT_SP, font)
+        lineViews.forEach { it.setTextSize(TypedValue.COMPLEX_UNIT_SP, font) }
         currentLine.setTextSize(TypedValue.COMPLEX_UNIT_SP, font * 1.1f)
         nextLine.setTextSize(TypedValue.COMPLEX_UNIT_SP, font * 0.85f)
 
@@ -253,6 +289,7 @@ class LyricsOverlay(
     /** 가사를 먼저 흐리게 한 뒤, 창을 가까운 화면 가장자리로 빨아들이듯 줄여 아이콘으로 만든다. */
     private fun minimize() {
         if (minimized || anim != null) return
+        hidePanel(animated = false)
         minimized = true
         applyTouchFlags()
         val (sw, sh) = screenSize()
@@ -347,55 +384,143 @@ class LyricsOverlay(
         val header = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(16), dp(4), dp(4), dp(0))
+            setPadding(dp(16), dp(6), dp(6), dp(2))
             setOnTouchListener(DragListener())
         }
-        header.addView(titleView, LinearLayout.LayoutParams(0, WRAP, 1f))
-        header.addView(iconButton(R.drawable.ic_compact, "얇게") { setCompact(true) })
+        val titles = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+        titles.addView(titleView)
+        titles.addView(artistView)
+        header.addView(titles, LinearLayout.LayoutParams(0, WRAP, 1f))
+        header.addView(iconButton(R.drawable.ic_more, "더 보기", moreActive) { togglePanel() })
         header.addView(iconButton(R.drawable.ic_minimize, "접기") { minimize() })
-        header.addView(iconButton(R.drawable.ic_more, "더 보기") {
-            controls.visibility = if (controls.visibility == View.VISIBLE) View.GONE else View.VISIBLE
-        })
-        header.addView(iconButton(R.drawable.ic_close, "닫기") { actions.onClose() })
 
-        val row = LinearLayout(ctx).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(dp(14), dp(2), dp(8), dp(8))
-        }
-        row.addView(chip("◀ 늦게") { actions.onOffsetDelta(-OFFSET_STEP_MS) })
-        row.addView(offsetView)
-        row.addView(chip("빠르게 ▶") { actions.onOffsetDelta(OFFSET_STEP_MS) })
-        row.addView(chip("다른 가사") { actions.onPickOther() })
-        row.addView(chip("터치 통과") {
-            prefs.clickThrough = true
-            applySettings()
-            actions.onClickThroughChanged()
-        })
-        controls.addView(row)
+        buildPanel()
 
         body.addView(lyricsView)
         scrollView.addView(body)
 
         val resize = ImageView(ctx).apply {
             setImageResource(R.drawable.ic_resize)
-            imageTintList = ColorStateList.valueOf(Palette.LYRIC_DIM)
+            imageTintList = ColorStateList.valueOf(Palette.GRIP)
             setPadding(dp(12), dp(12), dp(4), dp(4))
             setOnTouchListener(ResizeListener())
         }
         val content = FrameLayout(ctx)
         content.addView(scrollView, FrameLayout.LayoutParams(MATCH, MATCH))
         content.addView(resize, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.BOTTOM or Gravity.END))
+        content.addView(panelHolder, FrameLayout.LayoutParams(MATCH, WRAP))
 
         full.addView(header)
-        full.addView(controls)
         full.addView(content, LinearLayout.LayoutParams(MATCH, 0, 1f))
     }
 
+    /** 싱크 보정 조절기와 버튼 네 개가 든 판. 가사를 밀어내지 않고 그 위에 덮인다. */
+    private fun buildPanel() {
+        val panel = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12), dp(12), dp(12), dp(12))
+            background = rounded(Palette.PANEL, 16).apply { setStroke(dp(1), Palette.GLASS_EDGE) }
+            elevation = dp(8).toFloat()
+        }
+
+        panelMenu.addView(text(12f, Palette.GLASS_TITLE).apply {
+            text = "싱크 보정"
+            setPadding(dp(2), 0, 0, dp(6))
+        })
+        val stepper = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            background = rounded(Palette.PANEL_FIELD, 12)
+            clipToOutline = true
+        }
+        val center = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            background = ripple(null)
+            setOnClickListener { actions.onOffsetReset() }
+        }
+        center.addView(offsetView)
+        center.addView(text(11f, Palette.GLASS_TITLE).apply { text = "누르면 0으로" })
+        stepper.addView(stepButton("−", "0.5초 늦게") { actions.onOffsetDelta(-OFFSET_STEP_MS) })
+        stepper.addView(divider())
+        stepper.addView(center, LinearLayout.LayoutParams(0, MATCH, 1f))
+        stepper.addView(divider())
+        stepper.addView(stepButton("+", "0.5초 빠르게") { actions.onOffsetDelta(OFFSET_STEP_MS) })
+        panelMenu.addView(stepper, LinearLayout.LayoutParams(MATCH, dp(48)))
+        panelMenu.addView(text(12f, Palette.GLASS_TITLE).apply {
+            text = "가사가 노래보다 늦게 나오면 +, 먼저 나오면 −"
+            setPadding(dp(2), dp(6), 0, dp(12))
+        })
+
+        val tiles = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
+        tiles.addView(tile(R.drawable.ic_compact, "얇게", Palette.GLASS_ICON) { setCompact(true) })
+        tiles.addView(tile(R.drawable.ic_search, "다른 가사", Palette.GLASS_ICON) {
+            hidePanel(animated = false)
+            actions.onPickOther()
+        })
+        tiles.addView(tile(R.drawable.ic_touch, "터치 통과", Palette.GLASS_ICON) {
+            panelMenu.visibility = View.GONE
+            panelConfirm.visibility = View.VISIBLE
+        })
+        tiles.addView(tile(R.drawable.ic_close, "닫기", Palette.DANGER) { actions.onClose() })
+        panelMenu.addView(tiles)
+
+        // 터치 통과를 켜면 창을 다시 누를 수 없으므로, 끄는 방법을 먼저 알려 준다.
+        panelConfirm.addView(text(13f, Palette.TEXT).apply {
+            text = "터치 통과를 켜면 가사 창을 눌러도 밑의 앱이 눌려요. 다시 끌 때는 알림의 '터치 통과 끄기'를 쓰세요."
+            setLineSpacing(0f, 1.2f)
+        })
+        val buttons = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(12), 0, 0)
+        }
+        buttons.addView(panelButton("취소", Palette.PANEL_FIELD, Color.WHITE) {
+            panelConfirm.visibility = View.GONE
+            panelMenu.visibility = View.VISIBLE
+        })
+        buttons.addView(panelButton("켜기", Palette.ACCENT, Palette.ON_ACCENT) {
+            hidePanel(animated = false)
+            prefs.clickThrough = true
+            applySettings()
+            actions.onClickThroughChanged()
+        })
+        panelConfirm.addView(buttons)
+
+        panel.addView(panelMenu)
+        panel.addView(panelConfirm)
+        panelHolder.addView(panel)
+    }
+
+    private fun togglePanel() {
+        if (panelHolder.visibility == View.VISIBLE) hidePanel(animated = true) else showPanel()
+    }
+
+    private fun showPanel() {
+        panelMenu.visibility = View.VISIBLE
+        panelConfirm.visibility = View.GONE
+        moreActive.setColor(Palette.CHIP)
+        panelHolder.visibility = View.VISIBLE
+        panelHolder.alpha = 0f
+        panelHolder.translationY = -dp(8).toFloat()
+        panelHolder.animate().alpha(1f).translationY(0f).setDuration(200)
+            .setInterpolator(DecelerateInterpolator()).withEndAction(null).start()
+    }
+
+    private fun hidePanel(animated: Boolean) {
+        moreActive.setColor(Color.TRANSPARENT)
+        if (panelHolder.visibility != View.VISIBLE) return
+        panelHolder.animate().cancel()
+        if (!animated) {
+            panelHolder.visibility = View.GONE
+            return
+        }
+        panelHolder.animate().alpha(0f).translationY(-dp(6).toFloat()).setDuration(150)
+            .withEndAction { panelHolder.visibility = View.GONE }.start()
+    }
+
     private fun buildCompact() {
-        val lines = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
-        lines.addView(currentLine)
-        lines.addView(nextLine)
-        compactView.addView(lines, LinearLayout.LayoutParams(0, WRAP, 1f))
+        stripLines.addView(currentLine)
+        stripLines.addView(nextLine)
+        compactView.addView(stripLines, LinearLayout.LayoutParams(0, WRAP, 1f))
         compactView.addView(iconButton(R.drawable.ic_minimize, "접기") { minimize() })
         compactView.setOnClickListener { setCompact(false) }
         compactView.setOnTouchListener(DragListener())
@@ -423,7 +548,7 @@ class LyricsOverlay(
             }
             setLineSpacing(dp(2).toFloat(), 1f)
             setPadding(dp(14), dp(10), dp(14), dp(10))
-            background = rounded(Palette.CHIP, 12)
+            background = ripple(rounded(Palette.CHIP, 12))
             layoutParams = LinearLayout.LayoutParams(MATCH, WRAP).apply { setMargins(dp(10), dp(3), dp(10), dp(3)) }
             setOnClickListener { onClick() }
         }
@@ -431,15 +556,48 @@ class LyricsOverlay(
 
     fun closePicker() {
         picking = false
-        body.removeAllViews()
-        body.addView(lyricsView)
+        showContentView()
         applyMode()
     }
 
+    private fun showContentView() {
+        body.removeAllViews()
+        body.addView(if (content is Content.Synced) linesView else lyricsView)
+    }
+
+    /** 여러 줄 ↔ 얇은 띠. 창 크기를 새 모드의 크기로 부드럽게 바꾸면서 내용을 바꿔 끼운다. */
     private fun setCompact(on: Boolean) {
+        if (anim != null) return
         prefs.compact = on
         compact = on
-        applyMode()
+        hidePanel(animated = false)
+        if (!attached || minimized || picking) {
+            applyMode()
+            return
+        }
+        val from = if (on) full else compactView
+        val to = if (on) compactView else full
+        val target = targetBounds(on)
+        if (target[3] == WRAP) {
+            compactView.measure(
+                View.MeasureSpec.makeMeasureSpec(target[2], View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
+            )
+            target[3] = compactView.measuredHeight
+        }
+        if (params.height <= 0) params.height = root.height
+        val startRadius = background.cornerRadius
+        val endRadius = dp(if (on) RADIUS_COMPACT_DP else RADIUS_FULL_DP).toFloat()
+        from.animate().alpha(0f).setDuration(90).start()
+        animateWindow(target, 240, DecelerateInterpolator(), onFrame = { t ->
+            background.cornerRadius = startRadius + (endRadius - startRadius) * t
+        }) {
+            from.animate().cancel()
+            from.alpha = 1f
+            applyMode()
+            to.alpha = 0f
+            to.animate().alpha(1f).setDuration(150).start()
+        }
     }
 
     /** 현재 모드에 맞게 보일 영역과 창 크기를 정하고 내용을 다시 그린다. */
@@ -479,12 +637,32 @@ class LyricsOverlay(
     private fun setContent(c: Content) {
         content = c
         index = -1
+        if (c is Content.Synced) {
+            linesView.removeAllViews()
+            lineViews.clear()
+            val font = prefs.fontSp.toFloat()
+            for (l in c.lines) {
+                val v = text(font, Color.WHITE).apply {
+                    text = l.text.ifBlank { "♪" }
+                    setLineSpacing(0f, 1.15f)
+                    alpha = LINE_ALPHA_FAR
+                }
+                linesView.addView(v, LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = dp(12) })
+                lineViews += v
+            }
+        }
+        if (!picking) showContentView()
         render()
         scrollView.scrollTo(0, 0)
     }
 
     private fun render() {
         if (picking) return
+        if (content !is Content.Synced) {
+            stripLines.animate().cancel()
+            stripLines.alpha = 1f
+            stripLines.translationY = 0f
+        }
         when (val c = content) {
             is Content.Message -> {
                 lyricsView.text = c.text
@@ -506,30 +684,39 @@ class LyricsOverlay(
         val lines = (content as? Content.Synced)?.lines ?: return
         if (picking) return
         fun label(i: Int) = lines.getOrNull(i)?.text?.ifBlank { "♪" } ?: ""
-        currentLine.setTextColor(Palette.ACCENT)
-        currentLine.text = if (index < 0) "♪" else label(index)
-        nextLine.text = label(index + 1)
+        fun fillStrip() {
+            currentLine.setTextColor(Palette.ACCENT)
+            currentLine.text = if (index < 0) "♪" else label(index)
+            nextLine.text = label(index + 1)
+        }
+        if (compact && attached && !minimized && currentLine.text.isNotEmpty()) {
+            // 끝날 때의 index 로 채우므로, 줄이 빨리 바뀌어 앞 애니메이션이 끊겨도 마지막 줄이 남는다.
+            stripLines.animate().alpha(0f).translationY(-dp(4).toFloat()).setDuration(110).withEndAction {
+                fillStrip()
+                stripLines.translationY = dp(4).toFloat()
+                stripLines.animate().alpha(1f).translationY(0f).setDuration(160).withEndAction(null).start()
+            }.start()
+        } else {
+            fillStrip()
+        }
         if (compact) return
 
-        val sb = SpannableStringBuilder()
-        var curStart = 0
-        for ((i, l) in lines.withIndex()) {
-            val start = sb.length
-            sb.append(l.text.ifBlank { "♪" })
-            if (i == index) {
-                curStart = start
-                val end = sb.length
-                sb.setSpan(ForegroundColorSpan(Palette.ACCENT), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                sb.setSpan(StyleSpan(Typeface.BOLD), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                sb.setSpan(RelativeSizeSpan(1.15f), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        // 글자 크기와 굵기는 그대로 두고 색과 밝기만 바꿔서, 줄이 바뀔 때 아래 줄이 출렁이지 않게 한다.
+        for ((i, v) in lineViews.withIndex()) {
+            val d = abs(i - index)
+            val color = if (d == 0) Palette.ACCENT else Color.WHITE
+            if (v.currentTextColor != color) v.setTextColor(color)
+            val a = when (d) {
+                0 -> 1f
+                1 -> 0.55f
+                2 -> 0.4f
+                else -> LINE_ALPHA_FAR
             }
-            sb.append("\n")
+            if (v.alpha != a) v.animate().alpha(a).setDuration(250).start()
         }
-        lyricsView.text = sb
-        lyricsView.post {
-            val layout = lyricsView.layout ?: return@post
-            val y = layout.getLineTop(layout.getLineForOffset(curStart)) - scrollView.height / 3
-            scrollView.smoothScrollTo(0, max(0, y))
+        linesView.post {
+            val v = lineViews.getOrNull(index) ?: return@post
+            scrollView.smoothScrollTo(0, max(0, v.top - scrollView.height / 3))
         }
     }
 
@@ -579,11 +766,17 @@ class LyricsOverlay(
                     startX = params.x; startY = params.y
                     downX = e.rawX; downY = e.rawY
                     moved = false
+                    // 터치를 직접 처리하므로 눌림 물결은 손으로 켜고 끈다.
+                    v.drawableHotspotChanged(e.x, e.y)
+                    v.isPressed = true
                 }
                 MotionEvent.ACTION_MOVE -> {
                     val dx = e.rawX - downX
                     val dy = e.rawY - downY
-                    if (!moved && (abs(dx) > touchSlop || abs(dy) > touchSlop)) moved = true
+                    if (!moved && (abs(dx) > touchSlop || abs(dy) > touchSlop)) {
+                        moved = true
+                        v.isPressed = false
+                    }
                     if (moved) {
                         params.x = startX + dx.toInt()
                         params.y = startY + dy.toInt()
@@ -591,11 +784,15 @@ class LyricsOverlay(
                         update()
                     }
                 }
-                MotionEvent.ACTION_UP -> when {
-                    !moved -> v.performClick()
-                    minimized -> snapToEdge()
-                    else -> saveBounds()
+                MotionEvent.ACTION_UP -> {
+                    v.isPressed = false
+                    when {
+                        !moved -> v.performClick()
+                        minimized -> snapToEdge()
+                        else -> saveBounds()
+                    }
                 }
+                MotionEvent.ACTION_CANCEL -> v.isPressed = false
             }
             return true
         }
@@ -639,20 +836,68 @@ class LyricsOverlay(
         cornerRadius = dp(radiusDp).toFloat()
     }
 
-    private fun iconButton(res: Int, label: String, onClick: () -> Unit) = ImageView(ctx).apply {
-        setImageResource(res)
-        imageTintList = ColorStateList.valueOf(Palette.GLASS_TITLE)
-        contentDescription = label
-        setPadding(dp(9), dp(9), dp(9), dp(9))
-        layoutParams = LinearLayout.LayoutParams(dp(38), dp(38))
-        setOnClickListener { onClick() }
-    }
+    private fun glass(alpha: Int) = Color.argb(alpha, Palette.GLASS_R, Palette.GLASS_G, Palette.GLASS_B)
+
+    /** 누르면 물결이 퍼지는 바탕. content 가 없으면 뷰 크기의 사각형 안에서 퍼진다. */
+    private fun ripple(content: GradientDrawable?) =
+        RippleDrawable(ColorStateList.valueOf(Palette.RIPPLE), content, if (content == null) rounded(Color.WHITE, 0) else null)
+
+    private fun iconButton(res: Int, label: String, activeBg: GradientDrawable? = null, onClick: () -> Unit) =
+        ImageView(ctx).apply {
+            setImageResource(res)
+            imageTintList = ColorStateList.valueOf(Palette.GLASS_ICON)
+            contentDescription = label
+            setPadding(dp(10), dp(10), dp(10), dp(10))
+            background = RippleDrawable(ColorStateList.valueOf(Palette.RIPPLE), activeBg, ShapeDrawable(OvalShape()))
+            layoutParams = LinearLayout.LayoutParams(dp(44), dp(44))
+            setOnClickListener { onClick() }
+        }
 
     private fun chip(label: String, onClick: () -> Unit) = text(13f, Color.WHITE).apply {
         text = label
         setPadding(dp(12), dp(6), dp(12), dp(6))
-        background = rounded(Palette.CHIP, 99)
+        background = ripple(rounded(Palette.CHIP, 99))
         layoutParams = LinearLayout.LayoutParams(WRAP, WRAP).apply { marginEnd = dp(6) }
+        setOnClickListener { onClick() }
+    }
+
+    private fun stepButton(label: String, description: String, onClick: () -> Unit) = text(22f, Color.WHITE).apply {
+        text = label
+        gravity = Gravity.CENTER
+        contentDescription = description
+        background = ripple(null)
+        layoutParams = LinearLayout.LayoutParams(dp(52), MATCH)
+        setOnClickListener { onClick() }
+    }
+
+    private fun divider() = View(ctx).apply {
+        setBackgroundColor(Palette.PANEL_FIELD)
+        layoutParams = LinearLayout.LayoutParams(dp(1), MATCH)
+    }
+
+    private fun tile(res: Int, label: String, color: Int, onClick: () -> Unit) = LinearLayout(ctx).apply {
+        orientation = LinearLayout.VERTICAL
+        gravity = Gravity.CENTER_HORIZONTAL
+        setPadding(dp(2), dp(9), dp(2), dp(7))
+        background = ripple(rounded(Palette.PANEL_TILE, 12))
+        layoutParams = LinearLayout.LayoutParams(0, WRAP, 1f).apply { setMargins(dp(3), 0, dp(3), 0) }
+        addView(ImageView(ctx).apply {
+            setImageResource(res)
+            imageTintList = ColorStateList.valueOf(color)
+        }, LinearLayout.LayoutParams(dp(24), dp(24)))
+        addView(text(12f, color).apply {
+            text = label
+            maxLines = 1
+            setPadding(0, dp(4), 0, 0)
+        })
+        setOnClickListener { onClick() }
+    }
+
+    private fun panelButton(label: String, bg: Int, fg: Int, onClick: () -> Unit) = text(14f, fg).apply {
+        text = label
+        gravity = Gravity.CENTER
+        background = ripple(rounded(bg, 10))
+        layoutParams = LinearLayout.LayoutParams(0, dp(40), 1f).apply { setMargins(dp(3), 0, dp(3), 0) }
         setOnClickListener { onClick() }
     }
 
@@ -666,5 +911,6 @@ class LyricsOverlay(
         private const val BUBBLE_DP = 48
         private const val RADIUS_FULL_DP = 18
         private const val RADIUS_COMPACT_DP = 22
+        private const val LINE_ALPHA_FAR = 0.28f
     }
 }

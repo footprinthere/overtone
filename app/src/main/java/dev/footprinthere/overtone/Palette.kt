@@ -19,8 +19,17 @@ object Palette {
     const val GLASS_R = 22
     const val GLASS_G = 20
     const val GLASS_B = 34
-    val GLASS_EDGE = Color.parseColor("#1FFFFFFF")
+    val GLASS_EDGE = Color.parseColor("#26FFFFFF")
     val GLASS_TITLE = Color.parseColor("#A9A6C4")
     val LYRIC_DIM = Color.parseColor("#80FFFFFF")
     val CHIP = Color.parseColor("#1AFFFFFF")
+    val GLASS_ICON = Color.parseColor("#D8D6EA")
+    val GRIP = Color.parseColor("#55FFFFFF")
+    val RIPPLE = Color.parseColor("#40FFFFFF")
+
+    /** 더 보기 판. 가사 위에 덮이므로 거의 불투명하다. */
+    val PANEL = Color.parseColor("#F71E1C2E")
+    val PANEL_FIELD = Color.parseColor("#12FFFFFF")
+    val PANEL_TILE = Color.parseColor("#0DFFFFFF")
+    val DANGER = Color.parseColor("#FFB4A8")
 }
