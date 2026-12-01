@@ -10,8 +10,8 @@ android {
         applicationId = "dev.footprinthere.overtone"
         minSdk = 26
         targetSdk = 36
-        versionCode = 2
-        versionName = "1.1"
+        versionCode = 3
+        versionName = "1.2"
     }
 
     // 공유용 서명 열쇠는 저장소 밖에 두고, 경로와 비밀번호는 ~/.gradle/gradle.properties 에서 읽는다.
