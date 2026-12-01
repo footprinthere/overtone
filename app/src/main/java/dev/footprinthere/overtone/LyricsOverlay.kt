@@ -159,6 +159,8 @@ class LyricsOverlay(
     private var index = -1
     private var minimized = false
     private var restoreHeight = 0
+    /** 더 보기 판 때문에 창을 늘렸을 때의 원래 높이와 위로 올린 거리. */
+    private var panelRestore: IntArray? = null
     private var anim: ValueAnimator? = null
     private var landscape = isLandscape()
 
@@ -273,6 +275,7 @@ class LyricsOverlay(
         val rotated = landscape != isLandscape()
         landscape = isLandscape()
         if (rotated && !minimized && anim == null) {
+            hidePanel(animated = false)
             applyMode()
             return
         }
@@ -497,9 +500,11 @@ class LyricsOverlay(
     }
 
     private fun togglePanel() {
+        if (anim != null) return
         if (panelHolder.visibility == View.VISIBLE) hidePanel(animated = true) else showPanel()
     }
 
+    /** 창이 판보다 작으면 판이 다 보이도록 창을 잠시 늘린다. 닫을 때 원래 크기로 돌린다. */
     private fun showPanel() {
         panelMenu.visibility = View.VISIBLE
         panelConfirm.visibility = View.GONE
@@ -509,6 +514,18 @@ class LyricsOverlay(
         panelHolder.translationY = -dp(8).toFloat()
         panelHolder.animate().alpha(1f).translationY(0f).setDuration(200)
             .setInterpolator(DecelerateInterpolator()).withEndAction(null).start()
+
+        panelHolder.measure(
+            View.MeasureSpec.makeMeasureSpec(root.width, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
+        )
+        val (_, sh) = screenSize()
+        val needed = min(full.getChildAt(0).height + panelHolder.measuredHeight, sh)
+        if (params.height <= 0 || params.height >= needed) return
+        // 화면 아래로 넘치면 넘치는 만큼 창을 위로 올렸다가, 닫을 때 다시 내린다.
+        val dy = max(0, params.y + needed - sh)
+        panelRestore = intArrayOf(params.height, dy)
+        animateWindow(intArrayOf(params.x, params.y - dy, params.width, needed), 200, DecelerateInterpolator(), onFrame = {}) {}
     }
 
     private fun hidePanel(animated: Boolean) {
@@ -517,10 +534,22 @@ class LyricsOverlay(
         panelHolder.animate().cancel()
         if (!animated) {
             panelHolder.visibility = View.GONE
+            anim?.cancel()
+            panelRestore?.let { (h, dy) ->
+                params.y += dy
+                params.height = h
+                panelRestore = null
+                clampToScreen()
+                update()
+            }
             return
         }
-        panelHolder.animate().alpha(0f).translationY(-dp(6).toFloat()).setDuration(150)
-            .withEndAction { panelHolder.visibility = View.GONE }.start()
+        panelHolder.animate().alpha(0f).translationY(-dp(6).toFloat()).setDuration(150).withEndAction {
+            panelHolder.visibility = View.GONE
+            val (h, dy) = panelRestore ?: return@withEndAction
+            panelRestore = null
+            animateWindow(intArrayOf(params.x, params.y + dy, params.width, h), 180, DecelerateInterpolator(), onFrame = {}) {}
+        }.start()
     }
 
     private fun buildCompact() {
@@ -755,7 +784,9 @@ class LyricsOverlay(
 
     private fun saveBounds() {
         val asCompact = compact && !picking
-        prefs.saveBounds(asCompact, landscape, params.x, params.y, params.width, if (asCompact) -1 else params.height)
+        // 판 때문에 잠시 늘린 크기는 기억하지 않는다.
+        val (h, dy) = panelRestore ?: intArrayOf(params.height, 0)
+        prefs.saveBounds(asCompact, landscape, params.x, params.y + dy, params.width, if (asCompact) -1 else h)
     }
 
     /** 끌면 창을 옮기고, 거의 움직이지 않고 떼면 그 뷰의 클릭으로 처리한다. */
@@ -893,6 +924,7 @@ class LyricsOverlay(
         }, LinearLayout.LayoutParams(dp(24), dp(24)))
         addView(text(12f, color).apply {
             text = label
+            gravity = Gravity.CENTER
             maxLines = 1
             setPadding(0, dp(4), 0, 0)
         })
